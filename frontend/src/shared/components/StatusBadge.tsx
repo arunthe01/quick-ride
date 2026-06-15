@@ -1,24 +1,37 @@
-import type { RideStatus } from "@/shared/types";
+import type { RideStatus, TripStatus } from "@/shared/types";
 
-const LABELS: Record<RideStatus, string> = {
+const RIDE_LABELS: Record<RideStatus, string> = {
   REQUESTED: "Requested",
   MATCHING: "Finding driver",
   ASSIGNED: "Awaiting accept",
-  ACCEPTED: "Accepted",
+  ACCEPTED: "Driver assigned",
   IN_PROGRESS: "On trip",
   COMPLETED: "Completed",
   CANCELLED: "Cancelled",
 };
 
+const TRIP_LABELS: Record<TripStatus, string> = {
+  PENDING: "Heading to pickup",
+  IN_PROGRESS: "On trip",
+  PAUSED: "Paused",
+  COMPLETED: "Completed",
+};
+
 interface Props {
-  status: RideStatus | string;
+  status: RideStatus | TripStatus | string;
   small?: boolean;
+  kind?: "ride" | "trip";
 }
 
-export function StatusBadge({ status, small }: Props) {
+export function StatusBadge({ status, small, kind = "ride" }: Props) {
+  const label =
+    kind === "trip"
+      ? (TRIP_LABELS[status as TripStatus] ?? status)
+      : (RIDE_LABELS[status as RideStatus] ?? status);
+
   return (
     <span className={`badge badge-${status.toLowerCase()}${small ? " badge-sm" : ""}`}>
-      {LABELS[status as RideStatus] ?? status}
+      {label}
     </span>
   );
 }

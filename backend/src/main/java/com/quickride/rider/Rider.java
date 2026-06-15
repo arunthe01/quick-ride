@@ -25,6 +25,9 @@ public class Rider {
     @Column(nullable = false, unique = true)
     private String email;
 
+    @Column(name = "password_hash", nullable = false, length = 100)
+    private String passwordHash;
+
     @Column(nullable = false, length = 50)
     private String region;
 

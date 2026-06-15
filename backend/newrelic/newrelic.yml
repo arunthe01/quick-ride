@@ -1,0 +1,77 @@
+# New Relic Java agent — QuickRide API
+# License key and app name are set via env: NEW_RELIC_LICENSE_KEY, NEW_RELIC_APP_NAME
+# Docs: https://docs.newrelic.com/docs/apm/agents/java-agent/configuration/java-agent-configuration-config-file/
+
+common: &default_settings
+  license_key: ""
+  app_name: QuickRide API
+  agent_enabled: true
+  high_security: false
+  enable_auto_app_naming: false
+  enable_auto_transaction_naming: true
+  log_level: info
+  log_file_name: newrelic_agent.log
+  log_file_path: /tmp/newrelic
+
+  application_logging:
+    enabled: true
+    forwarding:
+      enabled: true
+      max_samples_stored: 10000
+    metrics:
+      enabled: true
+
+  attributes:
+    enabled: true
+    include:
+      - quickride.*
+
+  transaction_tracer:
+    enabled: true
+    transaction_threshold: apdex_f
+    record_sql: obfuscated
+    log_sql: false
+    stack_trace_threshold: 0.5
+    explain_enabled: true
+    explain_threshold: 0.5
+    top_n: 20
+    gather_query_metrics: true
+
+  error_collector:
+    enabled: true
+    ignore_status_codes: 401.0, 403.0, 404.0
+
+  transaction_events:
+    enabled: true
+
+  distributed_tracing:
+    enabled: true
+
+  span_events:
+    enabled: true
+
+  datastore_tracer:
+    database_name_reporting:
+      enabled: true
+    instance_reporting:
+      enabled: true
+
+  slow_sql:
+    enabled: true
+
+  apdex_t: 0.5
+
+  rules:
+    ignore_url_regexes:
+      - "^/actuator/health$"
+      - "^/actuator/prometheus$"
+
+development:
+  <<: *default_settings
+  app_name: QuickRide API (Dev)
+  log_level: info
+
+production:
+  <<: *default_settings
+  app_name: QuickRide API
+  log_level: warning

@@ -55,6 +55,29 @@ public class DriverService {
     }
 
     @Transactional
+    public DriverDto.DriverResponse goOffline(String driverId) {
+        Driver driver = driverRepository.findByIdForUpdate(driverId)
+                .orElseThrow(() -> new ResourceNotFoundException("Driver not found: " + driverId));
+
+        if (driver.getStatus() == DriverStatus.ON_TRIP) {
+            boolean activeTrip = tripRepository.findFirstByDriverIdAndStatusInOrderByCreatedAtDesc(
+                    driverId, List.of(TripStatus.PENDING, TripStatus.IN_PROGRESS, TripStatus.PAUSED)).isPresent();
+            if (activeTrip) {
+                throw new ConflictException("Cannot go offline while on an active trip");
+            }
+        }
+
+        driver.setStatus(DriverStatus.OFFLINE);
+        driverRepository.save(driver);
+        driverStateCache.updateStatus(driverId, DriverStatus.OFFLINE);
+        matchingService.removeDriverFromIndex(driverId, driver.getRegion());
+
+        notificationService.publishDriverUpdate(driverId, "DRIVER_OFFLINE", Map.of());
+        log.info("Driver {} went offline", driverId);
+        return getDriver(driverId);
+    }
+
+    @Transactional
     public Trip acceptRide(String driverId, String rideId) {
         Driver driver = driverRepository.findByIdForUpdate(driverId)
                 .orElseThrow(() -> new ResourceNotFoundException("Driver not found: " + driverId));
@@ -64,6 +87,12 @@ public class DriverService {
 
         if (!driverId.equals(ride.getAssignedDriverId())) {
             throw new ConflictException("Ride not assigned to this driver");
+        }
+
+        // Idempotent retry: already accepted by this driver — return existing trip
+        if (ride.getStatus() == RideStatus.ACCEPTED || ride.getStatus() == RideStatus.IN_PROGRESS) {
+            return tripRepository.findByRideId(rideId)
+                    .orElseThrow(() -> new ConflictException("Ride accepted but trip not found"));
         }
         if (ride.getStatus() != RideStatus.ASSIGNED) {
             throw new InvalidStateTransitionException("Ride is not in ASSIGNED state");
@@ -83,13 +112,10 @@ public class DriverService {
         Trip trip = Trip.builder()
                 .rideId(rideId)
                 .driverId(driverId)
-                .status(TripStatus.IN_PROGRESS)
-                .startedAt(Instant.now())
+                .status(TripStatus.PENDING)
                 .surgeMultiplier(ride.getSurgeMultiplier())
                 .build();
         trip = tripRepository.save(trip);
-
-        rideService.transitionToInProgress(rideId);
 
         notificationService.publishDriverUpdate(driverId, "RIDE_ACCEPTED",
                 Map.of("rideId", rideId, "tripId", trip.getId()));
@@ -170,7 +196,7 @@ public class DriverService {
                 .orElseThrow(() -> new ResourceNotFoundException("Driver not found: " + driverId));
 
         return tripRepository.findFirstByDriverIdAndStatusInOrderByCreatedAtDesc(
-                        driverId, java.util.List.of(TripStatus.IN_PROGRESS, TripStatus.PAUSED))
+                        driverId, java.util.List.of(TripStatus.PENDING, TripStatus.IN_PROGRESS, TripStatus.PAUSED))
                 .map(tripMapper::toResponse);
     }
 

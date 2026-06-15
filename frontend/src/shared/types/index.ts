@@ -35,11 +35,34 @@ export interface Trip {
   driverId: string;
   status: TripStatus;
   startedAt: string | null;
+  pausedAt?: string | null;
   endedAt: string | null;
   distanceKm: number | null;
   durationMin: number | null;
   fareAmount: number | null;
+  estimatedFare?: number | null;
   surgeMultiplier: number;
+}
+
+export interface TripReceipt {
+  receiptId: string;
+  tripId: string;
+  rideId: string;
+  driverId: string;
+  driverName: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  pickupLat: number;
+  pickupLng: number;
+  destLat: number;
+  destLng: number;
+  distanceKm: number | null;
+  durationMin: number | null;
+  fareAmount: number;
+  currency: string;
+  surgeMultiplier: number;
+  paymentStatus: string;
+  paymentId: string | null;
 }
 
 export interface Driver {
@@ -88,6 +111,26 @@ export interface RideOffer {
   estimatedFare: number;
   offerTimeoutMs: number;
   expiresAt?: string;
+}
+
+export interface TripHistoryItem {
+  tripId: string;
+  rideId: string;
+  status: TripStatus;
+  startedAt: string | null;
+  endedAt: string | null;
+  distanceKm: number | null;
+  durationMin: number | null;
+  fareAmount: number | null;
+  pickupLat: number;
+  pickupLng: number;
+  destLat: number;
+  destLng: number;
+  driverId: string;
+  driverName: string | null;
+  riderId: string;
+  riderName: string | null;
+  paymentStatus: string | null;
 }
 
 export interface WsMessage {

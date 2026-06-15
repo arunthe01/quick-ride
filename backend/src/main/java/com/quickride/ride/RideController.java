@@ -1,5 +1,8 @@
 package com.quickride.ride;
 
+import com.quickride.auth.AuthContext;
+import com.quickride.auth.UserRole;
+import com.quickride.auth.ForbiddenException;
 import com.quickride.ride.dto.RideDto;
 import com.quickride.trip.TripService;
 import com.quickride.trip.dto.TripDto;
@@ -21,17 +24,32 @@ public class RideController {
     public ResponseEntity<RideDto.RideResponse> createRide(
             @Valid @RequestBody RideDto.CreateRideRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        AuthContext.requireRider(request.getRiderId());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(rideService.createRide(request, idempotencyKey));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<RideDto.RideResponse> getRide(@PathVariable String id) {
-        return ResponseEntity.ok(rideService.getRide(id));
+        RideDto.RideResponse ride = rideService.getRide(id);
+        var user = AuthContext.requireUser();
+        if (user.role() == UserRole.RIDER && !user.userId().equals(ride.getRiderId())) {
+            throw new ForbiddenException("Cannot access another rider's trip");
+        }
+        if (user.role() == UserRole.DRIVER
+                && (ride.getAssignedDriverId() == null || !user.userId().equals(ride.getAssignedDriverId()))) {
+            throw new ForbiddenException("Cannot access unassigned ride");
+        }
+        return ResponseEntity.ok(ride);
     }
 
     @GetMapping("/{id}/trip")
     public ResponseEntity<TripDto.TripResponse> getTripForRide(@PathVariable String id) {
+        RideDto.RideResponse ride = rideService.getRide(id);
+        var user = AuthContext.requireUser();
+        if (user.role() == UserRole.RIDER && !user.userId().equals(ride.getRiderId())) {
+            throw new ForbiddenException("Cannot access another rider's trip");
+        }
         return tripService.getTripByRideId(id)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.noContent().build());

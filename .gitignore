@@ -13,3 +13,6 @@ coverage/
 .idea/
 *.iml
 newrelic_agent.log
+backend/.newrelic-agent/
+config/newrelic/terraform.tfvars
+config/newrelic/.terraform/

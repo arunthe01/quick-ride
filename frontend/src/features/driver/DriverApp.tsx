@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import * as api from "@/shared/api/client";
+import { useAuth } from "@/shared/auth/AuthContext";
 import { AppShell } from "@/shared/components/AppShell";
 import { StatusBadge } from "@/shared/components/StatusBadge";
 import { usePolling } from "@/shared/hooks/usePolling";
 import { SEED } from "@/shared/data/seed";
-import type { Driver, RideOffer, Trip } from "@/shared/types";
+import { TripHistoryList } from "@/shared/components/TripHistoryList";
+import type { Driver, RideOffer, Trip, TripHistoryItem } from "@/shared/types";
 import { formatRoute } from "@/shared/utils/route";
 
 const POLL_MS = 2000;
 
 export default function DriverApp() {
-  const [driverId, setDriverId] = useState<string>(SEED.drivers[0].id);
+  const { session, logout } = useAuth("DRIVER");
+  const navigate = useNavigate();
+  const driverId = session!.userId;
   const [driver, setDriver] = useState<Driver | null>(null);
   const [offers, setOffers] = useState<RideOffer[]>([]);
   const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
@@ -18,13 +23,29 @@ export default function DriverApp() {
   const [error, setError] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
   const [apiOk, setApiOk] = useState(true);
+  const [tripHistory, setTripHistory] = useState<TripHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
 
-  const selected = SEED.drivers.find((d) => d.id === driverId);
   const busy = loadingRideId !== null;
+  const isOffline = driver?.status === "OFFLINE";
+  const onTrip = driver?.status === "ON_TRIP";
 
   useEffect(() => {
     api.checkHealth().then(() => setApiOk(true)).catch(() => setApiOk(false));
   }, []);
+
+  function refreshHistory() {
+    setHistoryLoading(true);
+    api
+      .getDriverTripHistory(driverId)
+      .then(setTripHistory)
+      .catch(() => setTripHistory([]))
+      .finally(() => setHistoryLoading(false));
+  }
+
+  useEffect(() => {
+    refreshHistory();
+  }, [driverId]);
 
   useEffect(() => {
     api
@@ -81,6 +102,21 @@ export default function DriverApp() {
     }
   }
 
+  async function goOffline() {
+    setLoadingRideId("__offline__");
+    setError(null);
+    try {
+      const updated = await api.goOffline(driverId);
+      setDriver(updated);
+      setSimulating(false);
+      setOffers([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to go offline");
+    } finally {
+      setLoadingRideId(null);
+    }
+  }
+
   async function accept(rideId: string) {
     setLoadingRideId(rideId);
     setError(null);
@@ -107,13 +143,50 @@ export default function DriverApp() {
     }
   }
 
-  async function endTrip() {
+  async function startTrip() {
     if (!activeTrip) return;
-    setLoadingRideId(activeTrip.rideId);
+    setLoadingRideId(activeTrip.id);
     setError(null);
     try {
-      const trip = await api.endTrip(activeTrip.id);
-      setActiveTrip(trip);
+      setActiveTrip(await api.startTrip(activeTrip.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Start failed");
+    } finally {
+      setLoadingRideId(null);
+    }
+  }
+
+  async function pauseTrip() {
+    if (!activeTrip) return;
+    setLoadingRideId(activeTrip.id);
+    try {
+      setActiveTrip(await api.pauseTrip(activeTrip.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Pause failed");
+    } finally {
+      setLoadingRideId(null);
+    }
+  }
+
+  async function resumeTrip() {
+    if (!activeTrip) return;
+    setLoadingRideId(activeTrip.id);
+    try {
+      setActiveTrip(await api.resumeTrip(activeTrip.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Resume failed");
+    } finally {
+      setLoadingRideId(null);
+    }
+  }
+
+  async function endTrip() {
+    if (!activeTrip) return;
+    setLoadingRideId(activeTrip.id);
+    setError(null);
+    try {
+      setActiveTrip(await api.endTrip(activeTrip.id));
+      refreshHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "End trip failed");
     } finally {
@@ -121,150 +194,197 @@ export default function DriverApp() {
     }
   }
 
+  const estFare =
+    activeTrip?.fareAmount ??
+    activeTrip?.estimatedFare ??
+    null;
+
   return (
     <AppShell
-      userName={selected?.name ?? "Driver"}
+      userName={session!.name}
       userRole="Driver partner"
       apiOk={apiOk}
+      onLogout={() => {
+        logout();
+        navigate("/driver/login");
+      }}
     >
-      <section className="qr-card">
-        <div className="qr-card-head">
-          <h3 style={{ margin: 0 }}>Your account</h3>
-          <span className="qr-status-pill">
-            {driver?.status ?? "—"}
-            {offers.length > 0 && !activeTrip
-              ? ` · ${offers.length} offer${offers.length > 1 ? "s" : ""}`
-              : ""}
-          </span>
-        </div>
-
-        <label className="qr-fields" style={{ gridTemplateColumns: "1fr", marginTop: 0 }}>
-          <span style={{ fontSize: "0.8rem", color: "var(--qr-muted)" }}>Switch driver</span>
-          <select value={driverId} onChange={(e) => setDriverId(e.target.value)}>
-            {SEED.drivers.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {driver && (
-          <div className="qr-person">
-            <div className="qr-avatar">{selected?.name.charAt(0)}</div>
-            <div>
-              <strong>{driver.name}</strong>
-              <StatusBadge status={driver.status} small />
-              <span className="qr-meta">
-                {driver.tier} · {driver.region}
+      <div className="qr-page qr-page-driver">
+        <aside className="qr-page-sidebar">
+          <section className="qr-card">
+            <div className="qr-card-head">
+              <h3>Your account</h3>
+              <span className="qr-status-pill">
+                {driver?.status ?? "—"}
+                {offers.length > 0 && !activeTrip
+                  ? ` · ${offers.length} offer${offers.length > 1 ? "s" : ""}`
+                  : ""}
               </span>
             </div>
-          </div>
-        )}
 
-        <div className="qr-actions row">
-          <button type="button" className="qr-btn primary" onClick={goOnline} disabled={busy}>
-            Go online
-          </button>
-          <button
-            type="button"
-            className={`qr-btn${simulating ? " active" : ""}`}
-            onClick={() => setSimulating((s) => !s)}
-          >
-            {simulating ? "Stop GPS" : "Simulate GPS"}
-          </button>
-        </div>
-      </section>
-
-      {!activeTrip && (
-        <section className="qr-card">
-          <h3>
-            Ride offers
-            {offers.length > 0 && <span className="qr-offer-count">{offers.length}</span>}
-          </h3>
-          {offers.length > 0 ? (
-            <div className="qr-offers">
-              {offers.map((offer) => (
-                <div key={offer.rideId} className="qr-offer">
-                  <div className="qr-offer-badge">New request</div>
-                  <p className="qr-offer-fare">${offer.estimatedFare.toFixed(2)}</p>
-                  <p className="qr-offer-route">{formatRoute(offer.pickup, offer.dest)}</p>
-                  <p className="qr-hint">
-                    {offer.tier} · {offer.offerTimeoutMs / 1000}s to respond
-                  </p>
-                  <div className="qr-actions row">
-                    <button
-                      type="button"
-                      className="qr-btn primary"
-                      onClick={() => accept(offer.rideId)}
-                      disabled={busy}
-                    >
-                      Accept
-                    </button>
-                    <button
-                      type="button"
-                      className="qr-btn danger"
-                      onClick={() => decline(offer.rideId)}
-                      disabled={busy}
-                    >
-                      Decline
-                    </button>
-                  </div>
+            {driver && (
+              <div className="qr-person">
+                <div className="qr-avatar">{driver.name.charAt(0)}</div>
+                <div>
+                  <strong>{driver.name}</strong>
+                  <StatusBadge status={driver.status} small />
+                  <span className="qr-meta">
+                    {driver.tier} · {driver.region}
+                  </span>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <div className="qr-empty">
-              <p>No offers right now</p>
-              <span>Go online to receive ride requests</span>
-            </div>
-          )}
-        </section>
-      )}
+              </div>
+            )}
 
-      {activeTrip && (
-        <section className="qr-card">
-          <h3>Active trip</h3>
-          <StatusBadge status={activeTrip.status} />
-          <dl className="qr-trip-meta">
-            <div>
-              <dt>Trip</dt>
-              <dd>{activeTrip.id.slice(0, 12)}…</dd>
-            </div>
-            <div>
-              <dt>Ride</dt>
-              <dd>{activeTrip.rideId.slice(0, 12)}…</dd>
-            </div>
-          </dl>
-          {activeTrip.status === "IN_PROGRESS" && (
             <div className="qr-actions row">
-              <button type="button" className="qr-btn primary" onClick={endTrip} disabled={busy}>
-                Complete trip
+              <button
+                type="button"
+                className="qr-btn primary"
+                onClick={goOnline}
+                disabled={busy || onTrip}
+              >
+                Go online
               </button>
               <button
                 type="button"
-                className="qr-btn"
-                onClick={() => api.pauseTrip(activeTrip.id).then(setActiveTrip)}
-                disabled={busy}
+                className="qr-btn danger"
+                onClick={goOffline}
+                disabled={busy || isOffline || onTrip || !!activeTrip}
               >
-                Pause
+                Go offline
+              </button>
+              <button
+                type="button"
+                className={`qr-btn${simulating ? " active" : ""}`}
+                onClick={() => setSimulating((s) => !s)}
+                disabled={isOffline || onTrip}
+              >
+                {simulating ? "Stop GPS" : "Simulate GPS"}
               </button>
             </div>
-          )}
-          {activeTrip.fareAmount != null && (
-            <p className="qr-price" style={{ marginTop: "0.75rem" }}>
-              Earned ${activeTrip.fareAmount.toFixed(2)}
-            </p>
-          )}
-          {activeTrip.status === "COMPLETED" && (
-            <button type="button" className="qr-btn" onClick={() => setActiveTrip(null)}>
-              Clear · wait for next offer
-            </button>
-          )}
-        </section>
-      )}
+          </section>
 
-      {error && <p className="qr-error">{error}</p>}
+          <section className="qr-card qr-history-card">
+            <h3>Trip history</h3>
+            <TripHistoryList
+              items={tripHistory}
+              loading={historyLoading}
+              showCounterparty="rider"
+            />
+          </section>
+        </aside>
+
+        <div className="qr-page-panel">
+          {!activeTrip && (
+            <section className="qr-card">
+              <h3>
+                Ride offers
+                {offers.length > 0 && <span className="qr-offer-count">{offers.length}</span>}
+              </h3>
+              {offers.length > 0 ? (
+                <div className="qr-offers">
+                  {offers.map((offer) => (
+                    <div key={offer.rideId} className="qr-offer">
+                      <div className="qr-offer-badge">New request</div>
+                      <p className="qr-offer-fare">${offer.estimatedFare.toFixed(2)}</p>
+                      <p className="qr-offer-route">{formatRoute(offer.pickup, offer.dest)}</p>
+                      <p className="qr-hint">
+                        {offer.tier} · {offer.offerTimeoutMs / 1000}s to respond
+                      </p>
+                      <div className="qr-actions row">
+                        <button
+                          type="button"
+                          className="qr-btn primary"
+                          onClick={() => accept(offer.rideId)}
+                          disabled={busy}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          className="qr-btn danger"
+                          onClick={() => decline(offer.rideId)}
+                          disabled={busy}
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="qr-empty">
+                  <p>No offers right now</p>
+                  <span>Go online to receive ride requests</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTrip && (
+            <section className="qr-card">
+              <div className="qr-card-head">
+                <h3>Active trip</h3>
+                <StatusBadge status={activeTrip.status} kind="trip" />
+              </div>
+
+              {activeTrip.status === "PENDING" && (
+                <p className="qr-hint">Passenger accepted — start when rider is in the car.</p>
+              )}
+              {activeTrip.status === "PAUSED" && (
+                <p className="qr-hint">Trip paused. Resume when ready.</p>
+              )}
+
+              {estFare != null && activeTrip.status !== "COMPLETED" && (
+                <p className="qr-hint">Est. fare ${estFare.toFixed(2)}</p>
+              )}
+
+              {activeTrip.status === "PENDING" && (
+                <button type="button" className="qr-btn primary" onClick={startTrip} disabled={busy}>
+                  Start trip
+                </button>
+              )}
+
+              {activeTrip.status === "IN_PROGRESS" && (
+                <div className="qr-actions row">
+                  <button type="button" className="qr-btn primary" onClick={endTrip} disabled={busy}>
+                    End trip
+                  </button>
+                  <button type="button" className="qr-btn" onClick={pauseTrip} disabled={busy}>
+                    Pause
+                  </button>
+                </div>
+              )}
+
+              {activeTrip.status === "PAUSED" && (
+                <div className="qr-actions row">
+                  <button type="button" className="qr-btn primary" onClick={resumeTrip} disabled={busy}>
+                    Resume
+                  </button>
+                  <button type="button" className="qr-btn" onClick={endTrip} disabled={busy}>
+                    End trip
+                  </button>
+                </div>
+              )}
+
+              {activeTrip.status === "COMPLETED" && activeTrip.fareAmount != null && (
+                <>
+                  <p className="qr-price">Earned ${activeTrip.fareAmount.toFixed(2)}</p>
+                  {activeTrip.distanceKm != null && (
+                    <p className="qr-hint">
+                      {activeTrip.distanceKm.toFixed(1)} km · {Math.round(activeTrip.durationMin ?? 0)} min
+                    </p>
+                  )}
+                  <button type="button" className="qr-btn" onClick={() => setActiveTrip(null)}>
+                    Clear · wait for next offer
+                  </button>
+                </>
+              )}
+            </section>
+          )}
+
+          {error && <p className="qr-error">{error}</p>}
+        </div>
+      </div>
     </AppShell>
   );
 }

@@ -1,0 +1,7 @@
+newrelic_account_id = 1234567
+newrelic_api_key    = "NRAK-xxxxxxxxxxxxxxxxxxxxxxxx"
+newrelic_region     = "US"
+app_name            = "QuickRide API"
+alert_email         = "you@example.com"
+slow_response_seconds  = 1.0
+slow_db_query_seconds  = 0.5

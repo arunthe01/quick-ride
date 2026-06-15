@@ -1,17 +1,45 @@
-import type { Driver, Payment, Ride, RideOffer, Trip } from "@/shared/types";
+import type { Driver, Payment, Ride, RideOffer, Trip, TripReceipt } from "@/shared/types";
+import { clearSession, getAccessToken, inferRoleFromPath } from "@/shared/auth/session";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "";
+
+export interface LoginResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresInMs: number;
+  userId: string;
+  email: string;
+  name: string;
+  role: string;
+}
 
 async function request<T>(
   path: string,
   options: RequestInit = {},
+  auth = true,
 ): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
+  if (auth) {
+    const token = getAccessToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+
+  if (response.status === 401 && auth) {
+    const role = inferRoleFromPath();
+    clearSession(role);
+    const loginPath = role === "DRIVER" ? "/driver/login" : "/rider/login";
+    if (!window.location.pathname.endsWith("/login")) {
+      window.location.assign(loginPath);
+    }
+  }
 
   if (!response.ok) {
     let message = response.statusText;
@@ -31,8 +59,30 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
+export function loginRider(email: string, password: string): Promise<LoginResponse> {
+  return request<LoginResponse>(
+    "/v1/auth/rider/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+    false,
+  );
+}
+
+export function loginDriver(email: string, password: string): Promise<LoginResponse> {
+  return request<LoginResponse>(
+    "/v1/auth/driver/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+    false,
+  );
+}
+
 export function checkHealth(): Promise<{ status: string }> {
-  return request("/actuator/health");
+  return request("/actuator/health", {}, false);
 }
 
 export function createRide(body: {
@@ -56,7 +106,11 @@ export function getRide(rideId: string): Promise<Ride> {
 }
 
 export async function getTripByRide(rideId: string): Promise<Trip | null> {
-  const response = await fetch(`${API_BASE}/v1/rides/${rideId}/trip`);
+  const token = getAccessToken();
+  const headers: HeadersInit = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(`${API_BASE}/v1/rides/${rideId}/trip`, { headers });
   if (response.status === 204) return null;
   if (!response.ok) throw new Error("Failed to load trip");
   return response.json() as Promise<Trip>;
@@ -101,7 +155,11 @@ export async function getPendingOffer(driverId: string): Promise<RideOffer | nul
 }
 
 export async function getActiveTrip(driverId: string): Promise<Trip | null> {
-  const response = await fetch(`${API_BASE}/v1/drivers/${driverId}/active-trip`);
+  const token = getAccessToken();
+  const headers: HeadersInit = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(`${API_BASE}/v1/drivers/${driverId}/active-trip`, { headers });
   if (response.status === 204) return null;
   if (!response.ok) throw new Error("Failed to load active trip");
   return response.json() as Promise<Trip>;
@@ -134,6 +192,18 @@ export function declineRide(driverId: string, rideId: string): Promise<void> {
 
 export function getTrip(tripId: string): Promise<Trip> {
   return request(`/v1/trips/${tripId}`);
+}
+
+export function startTrip(tripId: string): Promise<Trip> {
+  return request(`/v1/trips/${tripId}/start`, { method: "POST" });
+}
+
+export function resumeTrip(tripId: string): Promise<Trip> {
+  return request(`/v1/trips/${tripId}/resume`, { method: "POST" });
+}
+
+export function getTripReceipt(tripId: string): Promise<TripReceipt> {
+  return request(`/v1/trips/${tripId}/receipt`);
 }
 
 export function endTrip(tripId: string): Promise<Trip> {
@@ -174,4 +244,16 @@ export function getNearbyDrivers(
     lng: String(lng),
   });
   return request(`/v1/matching/nearby?${params}`);
+}
+
+export function goOffline(driverId: string): Promise<Driver> {
+  return request(`/v1/drivers/${driverId}/offline`, { method: "POST" });
+}
+
+export function getRiderTripHistory(riderId: string): Promise<import("@/shared/types").TripHistoryItem[]> {
+  return request(`/v1/riders/${riderId}/trip-history`);
+}
+
+export function getDriverTripHistory(driverId: string): Promise<import("@/shared/types").TripHistoryItem[]> {
+  return request(`/v1/drivers/${driverId}/trip-history`);
 }

@@ -12,12 +12,26 @@ RUN mvn -q -B package -DskipTests
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-RUN apk add --no-cache wget \
+ARG NEW_RELIC_AGENT_VERSION=8.18.0
+
+RUN apk add --no-cache wget unzip \
+    && wget -qO /tmp/newrelic.zip \
+      "https://download.newrelic.com/newrelic/java-agent/newrelic-agent/${NEW_RELIC_AGENT_VERSION}/newrelic-java-${NEW_RELIC_AGENT_VERSION}.zip" \
+    && unzip -q /tmp/newrelic.zip -d /tmp \
+    && mv /tmp/newrelic /app/newrelic \
+    && rm -rf /tmp/newrelic.zip \
+    && apk del unzip \
     && addgroup -S quickride && adduser -S quickride -G quickride
-USER quickride
 
 COPY --from=build /app/target/quick-ride-*.jar app.jar
+COPY newrelic/newrelic.yml /app/newrelic/newrelic.yml
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+
+RUN chmod +x /app/docker-entrypoint.sh \
+    && chown -R quickride:quickride /app
+
+USER quickride
 
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

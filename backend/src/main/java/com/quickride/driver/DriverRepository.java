@@ -12,8 +12,12 @@ import java.util.Optional;
 
 public interface DriverRepository extends JpaRepository<Driver, String> {
 
+    Optional<Driver> findByEmailIgnoreCase(String email);
+
     @Query("SELECT d FROM Driver d WHERE d.region = :region AND d.status = :status AND d.latitude IS NOT NULL AND d.longitude IS NOT NULL")
-    List<Driver> findAvailableWithLocation(@Param("region") String region, @Param("status") DriverStatus status);
+    List<Driver> findAvailableWithLocation(
+        @Param("region") String region,
+        @Param("status") DriverStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT d FROM Driver d WHERE d.id = :id")
