@@ -19,7 +19,6 @@ public class RideResponseMapper {
         response.setPickupLng(ride.getPickupLng());
         response.setDestLat(ride.getDestLat());
         response.setDestLng(ride.getDestLng());
-        response.setTier(ride.getTier());
         response.setPaymentMethod(ride.getPaymentMethod());
         response.setStatus(ride.getStatus());
         response.setSurgeMultiplier(ride.getSurgeMultiplier());

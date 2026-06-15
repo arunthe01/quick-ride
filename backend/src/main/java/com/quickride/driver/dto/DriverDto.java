@@ -30,7 +30,6 @@ public class DriverDto {
         private String id;
         private String name;
         private String region;
-        private String tier;
         private String status;
         private Double latitude;
         private Double longitude;
@@ -44,7 +43,6 @@ public class DriverDto {
         private double pickupLng;
         private double destLat;
         private double destLng;
-        private String tier;
         private BigDecimal estimatedFare;
         private long offerTimeoutMs;
         private Instant expiresAt;

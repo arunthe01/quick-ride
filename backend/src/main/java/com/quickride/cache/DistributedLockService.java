@@ -5,38 +5,33 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
-import java.util.UUID;
 
 /**
- * Redis-based distributed locks for atomic driver allocation under concurrent ride requests.
+ * Ride-level distributed lock so only one driver can accept a given ride under concurrency.
  */
 @Service
 @RequiredArgsConstructor
 public class DistributedLockService {
 
-    private static final String LOCK_PREFIX = "driver:lock:";
+    private static final String RIDE_ACCEPT_PREFIX = "ride:accept:";
 
     private final StringRedisTemplate redis;
 
-    public boolean tryLockDriver(String driverId, String rideId, Duration ttl) {
+    /**
+     * First driver to acquire wins acceptance for this ride (SETNX + TTL).
+     * Used together with {@code findByIdForUpdate} on the ride row.
+     */
+    public boolean tryLockRideForAccept(String rideId, String driverId, Duration ttl) {
         Boolean acquired = redis.opsForValue().setIfAbsent(
-                LOCK_PREFIX + driverId, rideId, ttl);
+                RIDE_ACCEPT_PREFIX + rideId, driverId, ttl);
         return Boolean.TRUE.equals(acquired);
     }
 
-    public void releaseLock(String driverId, String rideId) {
-        String key = LOCK_PREFIX + driverId;
+    public void releaseRideAcceptLock(String rideId, String driverId) {
+        String key = RIDE_ACCEPT_PREFIX + rideId;
         String holder = redis.opsForValue().get(key);
-        if (rideId.equals(holder)) {
+        if (driverId.equals(holder)) {
             redis.delete(key);
         }
-    }
-
-    public boolean isLocked(String driverId) {
-        return Boolean.TRUE.equals(redis.hasKey(LOCK_PREFIX + driverId));
-    }
-
-    public String lockToken() {
-        return UUID.randomUUID().toString();
     }
 }

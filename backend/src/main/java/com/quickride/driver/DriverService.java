@@ -11,6 +11,7 @@ import com.quickride.common.exception.InvalidStateTransitionException;
 import com.quickride.common.exception.ResourceNotFoundException;
 import com.quickride.driver.dto.DriverDto;
 import com.quickride.matching.DriverMatchingService;
+import com.quickride.matching.RideOfferBroadcastService;
 import com.quickride.notification.NotificationService;
 import com.quickride.pricing.SurgePricingService;
 import com.quickride.ride.Ride;
@@ -26,10 +27,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -42,6 +45,7 @@ public class DriverService {
     private final TripRepository tripRepository;
     private final DriverLocationService locationService;
     private final DriverMatchingService matchingService;
+    private final RideOfferBroadcastService offerBroadcast;
     private final DriverStateCache driverStateCache;
     private final DistributedLockService lockService;
     private final RideService rideService;
@@ -79,82 +83,96 @@ public class DriverService {
 
     @Transactional
     public Trip acceptRide(String driverId, String rideId) {
-        Driver driver = driverRepository.findByIdForUpdate(driverId)
-                .orElseThrow(() -> new ResourceNotFoundException("Driver not found: " + driverId));
-
-        Ride ride = rideRepository.findById(rideId)
-                .orElseThrow(() -> new ResourceNotFoundException("Ride not found: " + rideId));
-
-        if (!driverId.equals(ride.getAssignedDriverId())) {
-            throw new ConflictException("Ride not assigned to this driver");
+        if (!offerBroadcast.isOffered(rideId, driverId)) {
+            throw new ConflictException("Ride not offered to this driver");
         }
 
-        // Idempotent retry: already accepted by this driver — return existing trip
-        if (ride.getStatus() == RideStatus.ACCEPTED || ride.getStatus() == RideStatus.IN_PROGRESS) {
-            return tripRepository.findByRideId(rideId)
-                    .orElseThrow(() -> new ConflictException("Ride accepted but trip not found"));
-        }
-        if (ride.getStatus() != RideStatus.ASSIGNED) {
-            throw new InvalidStateTransitionException("Ride is not in ASSIGNED state");
-        }
-        if (driver.getStatus() != DriverStatus.AVAILABLE) {
-            throw new ConflictException("Driver is not available");
+        Duration acceptLockTtl = Duration.ofMillis(properties.getOfferTimeoutMs());
+        if (!lockService.tryLockRideForAccept(rideId, driverId, acceptLockTtl)) {
+            throw new ConflictException("Ride already accepted by another driver");
         }
 
-        lockService.releaseLock(driverId, rideId);
-        driver.setStatus(DriverStatus.ON_TRIP);
-        driverRepository.save(driver);
-        driverStateCache.updateStatus(driverId, DriverStatus.ON_TRIP);
-        matchingService.removeDriverFromIndex(driverId, driver.getRegion());
+        try {
+            Ride ride = rideRepository.findByIdForUpdate(rideId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Ride not found: " + rideId));
 
-        rideService.transitionToAccepted(rideId);
+            if (ride.getStatus() == RideStatus.ACCEPTED || ride.getStatus() == RideStatus.IN_PROGRESS) {
+                if (driverId.equals(ride.getAssignedDriverId())) {
+                    return tripRepository.findByRideId(rideId)
+                            .orElseThrow(() -> new ConflictException("Ride accepted but trip not found"));
+                }
+                throw new ConflictException("Ride already accepted by another driver");
+            }
 
-        Trip trip = Trip.builder()
-                .rideId(rideId)
-                .driverId(driverId)
-                .status(TripStatus.PENDING)
-                .surgeMultiplier(ride.getSurgeMultiplier())
-                .build();
-        trip = tripRepository.save(trip);
+            if (ride.getStatus() != RideStatus.ASSIGNED) {
+                throw new InvalidStateTransitionException("Ride is not open for acceptance");
+            }
 
-        notificationService.publishDriverUpdate(driverId, "RIDE_ACCEPTED",
-                Map.of("rideId", rideId, "tripId", trip.getId()));
-        log.info("Driver {} accepted ride {}, trip {}", driverId, rideId, trip.getId());
-        return trip;
+            if (ride.getAssignedDriverId() != null && !ride.getAssignedDriverId().equals(driverId)) {
+                throw new ConflictException("Ride already accepted by another driver");
+            }
+
+            Driver driver = driverRepository.findById(driverId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Driver not found: " + driverId));
+
+            if (driver.getStatus() != DriverStatus.AVAILABLE) {
+                throw new ConflictException("Driver is not available");
+            }
+
+            withdrawOffersForLosers(rideId, driverId);
+
+            int updated = driverRepository.updateStatusIf(driverId, DriverStatus.AVAILABLE, DriverStatus.ON_TRIP);
+            if (updated == 0) {
+                throw new ConflictException("Driver is not available");
+            }
+            driverStateCache.updateStatus(driverId, DriverStatus.ON_TRIP);
+            matchingService.removeDriverFromIndex(driverId, driver.getRegion());
+
+            rideService.transitionToAccepted(rideId, driverId);
+
+            Trip trip = Trip.builder()
+                    .rideId(rideId)
+                    .driverId(driverId)
+                    .status(TripStatus.PENDING)
+                    .surgeMultiplier(ride.getSurgeMultiplier())
+                    .build();
+            trip = tripRepository.save(trip);
+
+            notificationService.publishDriverUpdate(driverId, "RIDE_ACCEPTED",
+                    Map.of("rideId", rideId, "tripId", trip.getId()));
+            log.info("Driver {} accepted ride {} (broadcast winner), trip {}", driverId, rideId, trip.getId());
+            return trip;
+        } catch (RuntimeException e) {
+            lockService.releaseRideAcceptLock(rideId, driverId);
+            throw e;
+        }
     }
 
     @Transactional
     public void declineRide(String driverId, String rideId) {
-        Ride ride = rideRepository.findById(rideId)
+        if (!offerBroadcast.isOffered(rideId, driverId)) {
+            throw new ConflictException("Ride not offered to this driver");
+        }
+
+        Ride ride = rideRepository.findByIdForUpdate(rideId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ride not found: " + rideId));
 
-        if (!driverId.equals(ride.getAssignedDriverId())) {
-            throw new ConflictException("Ride not assigned to this driver");
-        }
         if (ride.getStatus() != RideStatus.ASSIGNED) {
             throw new InvalidStateTransitionException("Ride is not in ASSIGNED state");
         }
 
-        lockService.releaseLock(driverId, rideId);
-        driverStateCache.updateStatus(driverId, DriverStatus.AVAILABLE);
-
-        driverRepository.findById(driverId).ifPresent(driver -> {
-            driver.setStatus(DriverStatus.AVAILABLE);
-            driverRepository.save(driver);
-            if (driver.getLatitude() != null && driver.getLongitude() != null) {
-                matchingService.indexDriverLocation(driverId, driver.getRegion(),
-                        driver.getLatitude(), driver.getLongitude());
-            }
-        });
-
-        ride.setAssignedDriverId(null);
-        ride.setOfferExpiresAt(null);
-        ride.setStatus(RideStatus.MATCHING);
-        ride.setMatchAttempts(ride.getMatchAttempts() + 1);
-        rideRepository.save(ride);
-
+        offerBroadcast.removeDriver(rideId, driverId);
         notificationService.publishDriverUpdate(driverId, "RIDE_DECLINED", Map.of("rideId", rideId));
-        rideService.matchDriverAsync(rideId);
+
+        if (offerBroadcast.getOfferedDrivers(rideId).isEmpty()) {
+            ride.setOfferExpiresAt(null);
+            ride.setMatchAttempts(ride.getMatchAttempts() + 1);
+            ride.setStatus(RideStatus.MATCHING);
+            rideRepository.save(ride);
+            notificationService.publishRideUpdate(rideId, "ALL_DRIVERS_DECLINED",
+                    Map.of("attempt", ride.getMatchAttempts()));
+            rideService.matchDriverAsync(rideId);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -162,15 +180,35 @@ public class DriverService {
         driverRepository.findById(driverId)
                 .orElseThrow(() -> new ResourceNotFoundException("Driver not found: " + driverId));
 
-        return rideRepository.findByAssignedDriverIdAndStatusOrderByCreatedAtAsc(driverId, RideStatus.ASSIGNED)
-                .stream()
-                .map(this::toPendingOffer)
-                .toList();
+        Set<String> rideIds = offerBroadcast.getPendingRideIds(driverId);
+        List<DriverDto.PendingOfferResponse> offers = new ArrayList<>();
+
+        for (String rideId : rideIds) {
+            rideRepository.findById(rideId)
+                    .filter(ride -> ride.getStatus() == RideStatus.ASSIGNED)
+                    .filter(ride -> offerBroadcast.isOffered(rideId, driverId))
+                    .map(this::toPendingOffer)
+                    .ifPresent(offers::add);
+        }
+
+        return offers;
     }
 
     @Transactional(readOnly = true)
     public Optional<DriverDto.PendingOfferResponse> getPendingOffer(String driverId) {
         return getPendingOffers(driverId).stream().findFirst();
+    }
+
+    private void withdrawOffersForLosers(String rideId, String winnerDriverId) {
+        Set<String> offered = offerBroadcast.getOfferedDrivers(rideId);
+        offerBroadcast.clear(rideId);
+
+        for (String driverId : offered) {
+            if (!driverId.equals(winnerDriverId)) {
+                notificationService.publishDriverUpdate(driverId, "OFFER_WITHDRAWN",
+                        Map.of("rideId", rideId, "reason", "accepted_by_another_driver"));
+            }
+        }
     }
 
     private DriverDto.PendingOfferResponse toPendingOffer(Ride ride) {
@@ -180,7 +218,6 @@ public class DriverService {
         offer.setPickupLng(ride.getPickupLng());
         offer.setDestLat(ride.getDestLat());
         offer.setDestLng(ride.getDestLng());
-        offer.setTier(ride.getTier().name());
         offer.setEstimatedFare(surgePricingService.estimateFare(
                 ride.getPickupLat(), ride.getPickupLng(),
                 ride.getDestLat(), ride.getDestLng(),
@@ -217,7 +254,6 @@ public class DriverService {
         response.setId(state.getDriverId());
         response.setName(state.getName());
         response.setRegion(state.getRegion());
-        response.setTier(state.getTier().name());
         response.setStatus(state.getStatus().name());
         response.setLatitude(state.getLatitude());
         response.setLongitude(state.getLongitude());
@@ -229,7 +265,6 @@ public class DriverService {
         response.setId(driver.getId());
         response.setName(driver.getName());
         response.setRegion(driver.getRegion());
-        response.setTier(driver.getTier().name());
         response.setStatus(driver.getStatus().name());
         response.setLatitude(driver.getLatitude());
         response.setLongitude(driver.getLongitude());

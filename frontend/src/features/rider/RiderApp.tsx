@@ -45,7 +45,6 @@ export default function RiderApp() {
   const [receipt, setReceipt] = useState<TripReceipt | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tier, setTier] = useState<"STANDARD" | "PREMIUM">("STANDARD");
   const [apiOk, setApiOk] = useState(true);
   const [tripHistory, setTripHistory] = useState<TripHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -63,13 +62,19 @@ export default function RiderApp() {
       .finally(() => setHistoryLoading(false));
   }, [riderId, payment]);
 
-  const polling = !!ride && !payment && !paymentIntent;
+  const polling =
+    !!ride && ride.status !== "CANCELLED" && !payment && !paymentIntent;
 
   usePolling(async () => {
     if (!ride?.id) return;
     try {
       const updated = await api.getRide(ride.id);
       setRide(updated);
+
+      if (updated.status === "CANCELLED") {
+        setTrip(null);
+        return;
+      }
 
       if (
         updated.status === "ACCEPTED" ||
@@ -113,7 +118,6 @@ export default function RiderApp() {
         pickupLng: pickup.lng,
         destLat: dest.lat,
         destLng: dest.lng,
-        tier,
         paymentMethod: "CARD",
       });
       setRide(created);
@@ -166,13 +170,23 @@ export default function RiderApp() {
     setError(null);
   }
 
+  async function cancelRide() {
+    if (!ride?.id) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const updated = await api.cancelRide(ride.id);
+      setRide(updated);
+      setTrip(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to cancel ride");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const confirmedDriver =
     ride?.status === "ACCEPTED" || ride?.status === "IN_PROGRESS" || ride?.status === "COMPLETED"
-      ? SEED.drivers.find((d) => d.id === ride.assignedDriverId)?.name
-      : null;
-
-  const pendingDriver =
-    ride?.status === "ASSIGNED"
       ? SEED.drivers.find((d) => d.id === ride.assignedDriverId)?.name
       : null;
 
@@ -181,6 +195,15 @@ export default function RiderApp() {
     trip?.estimatedFare ??
     ride?.estimatedFare ??
     null;
+
+  const canCancel =
+    !!ride &&
+    ride.status !== "CANCELLED" &&
+    ride.status !== "COMPLETED" &&
+    ride.status !== "IN_PROGRESS" &&
+    !payment &&
+    !paymentIntent &&
+    (!trip || trip.status === "PENDING");
 
   return (
     <AppShell
@@ -227,13 +250,6 @@ export default function RiderApp() {
                 value={dest}
                 onChange={setDest}
               />
-              <label className="qr-field">
-                Ride type
-                <select value={tier} onChange={(e) => setTier(e.target.value as typeof tier)}>
-                  <option value="STANDARD">Standard</option>
-                  <option value="PREMIUM">Premium</option>
-                </select>
-              </label>
               <button type="button" className="qr-btn primary" onClick={requestRide} disabled={loading}>
                 {loading ? "Finding drivers…" : "Confirm ride"}
               </button>
@@ -257,8 +273,12 @@ export default function RiderApp() {
                 <p className="qr-hint">Searching for nearby drivers…</p>
               )}
 
-              {pendingDriver && (
-                <p className="qr-hint">Waiting for {pendingDriver} to accept…</p>
+              {ride.status === "ASSIGNED" && !ride.assignedDriverId && (
+                <p className="qr-hint">Notifying nearby drivers — first to accept gets the trip…</p>
+              )}
+
+              {ride.status === "CANCELLED" && (
+                <p className="qr-hint">Ride cancelled. You can book another ride when ready.</p>
               )}
 
               {confirmedDriver && (
@@ -295,6 +315,16 @@ export default function RiderApp() {
               )}
 
               <div className="qr-actions">
+                {canCancel && (
+                  <button
+                    type="button"
+                    className="qr-btn danger"
+                    onClick={cancelRide}
+                    disabled={loading}
+                  >
+                    {loading ? "Cancelling…" : "Cancel ride"}
+                  </button>
+                )}
                 {trip?.status === "COMPLETED" && !payment && !paymentIntent && (
                   <button type="button" className="qr-btn primary" onClick={pay} disabled={loading}>
                     {loading ? "Starting checkout…" : `Pay $${displayFare?.toFixed(2)}`}

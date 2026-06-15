@@ -91,7 +91,6 @@ export function createRide(body: {
   pickupLng: number;
   destLat: number;
   destLng: number;
-  tier: string;
   paymentMethod: string;
 }): Promise<Ride> {
   return request("/v1/rides", {
@@ -103,6 +102,10 @@ export function createRide(body: {
 
 export function getRide(rideId: string): Promise<Ride> {
   return request(`/v1/rides/${rideId}`);
+}
+
+export function cancelRide(rideId: string): Promise<Ride> {
+  return request(`/v1/rides/${rideId}/cancel`, { method: "POST" });
 }
 
 export async function getTripByRide(rideId: string): Promise<Trip | null> {
@@ -126,7 +129,6 @@ function parsePendingOffer(body: {
   pickupLng: number;
   destLat: number;
   destLng: number;
-  tier: string;
   estimatedFare: number;
   offerTimeoutMs: number;
   expiresAt?: string;
@@ -135,7 +137,6 @@ function parsePendingOffer(body: {
     rideId: body.rideId,
     pickup: { lat: body.pickupLat, lng: body.pickupLng },
     dest: { lat: body.destLat, lng: body.destLng },
-    tier: body.tier,
     estimatedFare: body.estimatedFare,
     offerTimeoutMs: body.offerTimeoutMs,
     expiresAt: body.expiresAt,

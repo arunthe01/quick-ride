@@ -56,7 +56,6 @@ public class DriverLocationService {
         response.setId(driverId);
         response.setName(state.getName());
         response.setRegion(state.getRegion());
-        response.setTier(state.getTier().name());
         response.setStatus(state.getStatus().name());
         response.setLatitude(lat);
         response.setLongitude(lng);

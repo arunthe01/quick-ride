@@ -54,4 +54,13 @@ public class RideController {
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.noContent().build());
     }
+
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<RideDto.RideResponse> cancelRide(@PathVariable String id) {
+        var user = AuthContext.requireUser();
+        if (user.role() != UserRole.RIDER) {
+            throw new ForbiddenException("Rider access required");
+        }
+        return ResponseEntity.ok(rideService.cancelRide(id, user.userId()));
+    }
 }

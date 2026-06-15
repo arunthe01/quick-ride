@@ -1,7 +1,6 @@
 package com.quickride.ride.dto;
 
 import com.quickride.common.domain.RideStatus;
-import com.quickride.common.domain.VehicleTier;
 import jakarta.validation.constraints.*;
 import lombok.Data;
 
@@ -26,9 +25,6 @@ public class RideDto {
         @NotNull @DecimalMin("-180") @DecimalMax("180")
         private Double destLng;
 
-        @NotNull
-        private VehicleTier tier;
-
         @NotBlank
         private String paymentMethod;
 
@@ -43,7 +39,6 @@ public class RideDto {
         private double pickupLng;
         private double destLat;
         private double destLng;
-        private VehicleTier tier;
         private String paymentMethod;
         private RideStatus status;
         private double surgeMultiplier;

@@ -44,7 +44,7 @@ worker() {
           -H "Idempotency-Key: load-$(uuidgen 2>/dev/null || echo "$RANDOM-$SECONDS")" \
           -H "Content-Type: application/json" \
           -X POST "${BASE_URL}/v1/rides" \
-          -d "{\"riderId\":\"${RIDER_ID}\",\"pickupLat\":40.7128,\"pickupLng\":-74.006,\"destLat\":40.758,\"destLng\":-73.9855,\"tier\":\"STANDARD\",\"paymentMethod\":\"CARD\"}" \
+          -d "{\"riderId\":\"${RIDER_ID}\",\"pickupLat\":40.7128,\"pickupLng\":-74.006,\"destLat\":40.758,\"destLng\":-73.9855,\"paymentMethod\":\"CARD\"}" \
           || true
         ;;
       2)

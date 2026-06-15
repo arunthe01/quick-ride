@@ -12,6 +12,26 @@ import { formatRoute } from "@/shared/utils/route";
 
 const POLL_MS = 2000;
 
+function OfferCountdown({ expiresAt, fallbackSec }: { expiresAt?: string; fallbackSec: number }) {
+  const [secsLeft, setSecsLeft] = useState(fallbackSec);
+
+  useEffect(() => {
+    if (!expiresAt) {
+      setSecsLeft(fallbackSec);
+      return;
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000));
+      setSecsLeft(left);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [expiresAt, fallbackSec]);
+
+  return <>{secsLeft}s to respond</>;
+}
+
 export default function DriverApp() {
   const { session, logout } = useAuth("DRIVER");
   const navigate = useNavigate();
@@ -21,6 +41,7 @@ export default function DriverApp() {
   const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
   const [loadingRideId, setLoadingRideId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
   const [apiOk, setApiOk] = useState(true);
   const [tripHistory, setTripHistory] = useState<TripHistoryItem[]>([]);
@@ -67,8 +88,13 @@ export default function DriverApp() {
       setOffers(pending);
       if (trip) {
         setActiveTrip(trip);
-      } else if (pending.length === 0) {
-        setActiveTrip((prev) => (prev?.status === "COMPLETED" ? prev : null));
+      } else {
+        setActiveTrip((prev) => {
+          if (prev?.status === "PENDING") {
+            setNotice("Rider cancelled this ride.");
+          }
+          return prev?.status === "COMPLETED" ? prev : null;
+        });
       }
     } catch {
       /* ignore */
@@ -120,12 +146,19 @@ export default function DriverApp() {
   async function accept(rideId: string) {
     setLoadingRideId(rideId);
     setError(null);
+    setNotice(null);
     try {
       const trip = await api.acceptRide(driverId, rideId);
       setActiveTrip(trip);
       setOffers((prev) => prev.filter((o) => o.rideId !== rideId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Accept failed");
+      const msg = e instanceof Error ? e.message : "Accept failed";
+      if (/already accepted/i.test(msg)) {
+        setOffers((prev) => prev.filter((o) => o.rideId !== rideId));
+        setNotice("Another driver accepted this ride.");
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoadingRideId(null);
     }
@@ -228,9 +261,7 @@ export default function DriverApp() {
                 <div>
                   <strong>{driver.name}</strong>
                   <StatusBadge status={driver.status} small />
-                  <span className="qr-meta">
-                    {driver.tier} · {driver.region}
-                  </span>
+                  <span className="qr-meta">{driver.region}</span>
                 </div>
               </div>
             )}
@@ -288,7 +319,10 @@ export default function DriverApp() {
                       <p className="qr-offer-fare">${offer.estimatedFare.toFixed(2)}</p>
                       <p className="qr-offer-route">{formatRoute(offer.pickup, offer.dest)}</p>
                       <p className="qr-hint">
-                        {offer.tier} · {offer.offerTimeoutMs / 1000}s to respond
+                        <OfferCountdown
+                          expiresAt={offer.expiresAt}
+                          fallbackSec={offer.offerTimeoutMs / 1000}
+                        />
                       </p>
                       <div className="qr-actions row">
                         <button
@@ -382,6 +416,7 @@ export default function DriverApp() {
             </section>
           )}
 
+          {notice && <p className="qr-hint">{notice}</p>}
           {error && <p className="qr-error">{error}</p>}
         </div>
       </div>

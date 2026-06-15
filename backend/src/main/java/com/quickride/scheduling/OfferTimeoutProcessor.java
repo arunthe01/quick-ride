@@ -1,12 +1,7 @@
 package com.quickride.scheduling;
 
-import com.quickride.cache.DistributedLockService;
-import com.quickride.cache.DriverStateCache;
-import com.quickride.common.domain.DriverStatus;
 import com.quickride.common.domain.RideStatus;
-import com.quickride.driver.Driver;
-import com.quickride.driver.DriverRepository;
-import com.quickride.matching.DriverMatchingService;
+import com.quickride.matching.RideOfferBroadcastService;
 import com.quickride.notification.NotificationService;
 import com.quickride.ride.Ride;
 import com.quickride.ride.RideRepository;
@@ -21,9 +16,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Handles offer timeouts and declined offers — re-matches to next available driver.
+ * Handles offer timeouts — re-broadcasts to a new wave of drivers when nobody accepts.
  */
 @Component
 @RequiredArgsConstructor
@@ -33,11 +29,8 @@ public class OfferTimeoutProcessor {
     private static final int MAX_MATCH_ATTEMPTS = 5;
 
     private final RideRepository rideRepository;
-    private final DriverRepository driverRepository;
     private final RideService rideService;
-    private final DriverMatchingService matchingService;
-    private final DriverStateCache driverStateCache;
-    private final DistributedLockService lockService;
+    private final RideOfferBroadcastService offerBroadcast;
     private final NotificationService notificationService;
 
     @Scheduled(fixedRate = 5000)
@@ -54,24 +47,22 @@ public class OfferTimeoutProcessor {
 
     @Transactional
     public void handleExpiredOffer(Ride ride) {
-        if (ride.getStatus() != RideStatus.ASSIGNED) return;
+        if (ride.getStatus() != RideStatus.ASSIGNED) {
+            return;
+        }
 
-        String previousDriver = ride.getAssignedDriverId();
-        if (previousDriver != null) {
-            lockService.releaseLock(previousDriver, ride.getId());
-            driverStateCache.updateStatus(previousDriver, DriverStatus.AVAILABLE);
-            driverRepository.findById(previousDriver).ifPresent(d -> {
-                d.setStatus(DriverStatus.AVAILABLE);
-                driverRepository.save(d);
-                if (d.getLatitude() != null && d.getLongitude() != null) {
-                    matchingService.indexDriverLocation(d.getId(), d.getRegion(), d.getLatitude(), d.getLongitude());
-                }
-            });
-            notificationService.publishDriverUpdate(previousDriver, "OFFER_EXPIRED",
+        if (ride.getAssignedDriverId() != null) {
+            return;
+        }
+
+        Set<String> offeredDrivers = offerBroadcast.getOfferedDrivers(ride.getId());
+        offerBroadcast.clear(ride.getId());
+
+        for (String driverId : offeredDrivers) {
+            notificationService.publishDriverUpdate(driverId, "OFFER_EXPIRED",
                     Map.of("rideId", ride.getId()));
         }
 
-        ride.setAssignedDriverId(null);
         ride.setOfferExpiresAt(null);
         ride.setMatchAttempts(ride.getMatchAttempts() + 1);
 

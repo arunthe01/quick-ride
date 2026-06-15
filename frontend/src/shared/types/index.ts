@@ -1,5 +1,3 @@
-export type VehicleTier = "STANDARD" | "PREMIUM";
-
 export type RideStatus =
   | "REQUESTED"
   | "MATCHING"
@@ -18,7 +16,6 @@ export interface Ride {
   pickupLng: number;
   destLat: number;
   destLng: number;
-  tier: VehicleTier;
   paymentMethod: string;
   status: RideStatus;
   surgeMultiplier: number;
@@ -69,7 +66,6 @@ export interface Driver {
   id: string;
   name: string;
   region: string;
-  tier: string;
   status: string;
   latitude: number | null;
   longitude: number | null;
@@ -107,7 +103,6 @@ export interface RideOffer {
   rideId: string;
   pickup: { lat: number; lng: number };
   dest: { lat: number; lng: number };
-  tier: string;
   estimatedFare: number;
   offerTimeoutMs: number;
   expiresAt?: string;

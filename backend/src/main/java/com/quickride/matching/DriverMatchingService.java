@@ -3,7 +3,6 @@ package com.quickride.matching;
 import com.quickride.cache.DriverStateCache;
 import com.quickride.common.config.QuickRideProperties;
 import com.quickride.common.domain.DriverStatus;
-import com.quickride.common.domain.VehicleTier;
 import com.quickride.common.util.GeoUtils;
 import com.quickride.driver.DriverRepository;
 import lombok.RequiredArgsConstructor;
@@ -41,12 +40,12 @@ public class DriverMatchingService {
     }
 
     /** Returns candidate driver IDs sorted nearest-first. */
-    public List<String> findCandidateDrivers(String region, double pickupLat, double pickupLng, VehicleTier tier) {
-        List<String> fromRedis = searchRedis(region, pickupLat, pickupLng, tier);
+    public List<String> findCandidateDrivers(String region, double pickupLat, double pickupLng) {
+        List<String> fromRedis = searchRedis(region, pickupLat, pickupLng);
         if (!fromRedis.isEmpty()) {
             return fromRedis;
         }
-        return searchDatabase(region, pickupLat, pickupLng, tier);
+        return searchDatabase(region, pickupLat, pickupLng);
     }
 
     public List<Map<String, Object>> getNearbyDrivers(String region, double lat, double lng) {
@@ -67,7 +66,6 @@ public class DriverMatchingService {
                     info.put("distanceKm", entry.getDistance() != null ? entry.getDistance().getValue() : 0);
                     driverStateCache.get(driverId).ifPresent(state -> {
                         info.put("name", state.getName());
-                        info.put("tier", state.getTier().name());
                         info.put("status", state.getStatus().name());
                     });
                     return info;
@@ -75,7 +73,7 @@ public class DriverMatchingService {
                 .collect(Collectors.toList());
     }
 
-    private List<String> searchRedis(String region, double pickupLat, double pickupLng, VehicleTier tier) {
+    private List<String> searchRedis(String region, double pickupLat, double pickupLng) {
         var results = redis.opsForGeo().radius(
                 geoKey(region),
                 new Circle(new Point(pickupLng, pickupLat), new Distance(properties.getMatchRadiusKm(), Metrics.KILOMETERS)),
@@ -89,16 +87,15 @@ public class DriverMatchingService {
         List<String> candidates = new ArrayList<>();
         for (var entry : results.getContent()) {
             String driverId = Objects.requireNonNull(entry.getContent().getName());
-            if (isAvailableForTier(driverId, tier)) {
+            if (isAvailable(driverId)) {
                 candidates.add(driverId);
             }
         }
         return candidates;
     }
 
-    private List<String> searchDatabase(String region, double pickupLat, double pickupLng, VehicleTier tier) {
+    private List<String> searchDatabase(String region, double pickupLat, double pickupLng) {
         return driverRepository.findAvailableWithLocation(region, DriverStatus.AVAILABLE).stream()
-                .filter(driver -> isTierCompatible(driver.getTier(), tier))
                 .map(driver -> Map.entry(driver, GeoUtils.haversineKm(
                         pickupLat, pickupLng, driver.getLatitude(), driver.getLongitude())))
                 .filter(entry -> entry.getValue() <= properties.getMatchRadiusKm())
@@ -107,21 +104,10 @@ public class DriverMatchingService {
                 .collect(Collectors.toList());
     }
 
-    private boolean isAvailableForTier(String driverId, VehicleTier tier) {
+    private boolean isAvailable(String driverId) {
         return driverStateCache.get(driverId)
                 .filter(state -> state.getStatus() == DriverStatus.AVAILABLE)
-                .filter(state -> isTierCompatible(state.getTier(), tier))
                 .isPresent();
-    }
-
-    private boolean isTierCompatible(VehicleTier driverTier, VehicleTier requestedTier) {
-        if (requestedTier == VehicleTier.STANDARD) {
-            return true;
-        }
-        if (requestedTier == VehicleTier.PREMIUM) {
-            return driverTier == VehicleTier.PREMIUM || driverTier == VehicleTier.XL;
-        }
-        return driverTier == VehicleTier.XL;
     }
 
     private String geoKey(String region) {
