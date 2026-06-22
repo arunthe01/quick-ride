@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -85,6 +86,13 @@ public class DriverService {
     public Trip acceptRide(String driverId, String rideId) {
         if (!offerBroadcast.isOffered(rideId, driverId)) {
             throw new ConflictException("Ride not offered to this driver");
+        }
+
+        Ride offerRide = rideRepository.findById(rideId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ride not found: " + rideId));
+        if (isOfferExpired(offerRide)) {
+            offerBroadcast.removeDriver(rideId, driverId);
+            throw new ConflictException("Offer has expired");
         }
 
         Duration acceptLockTtl = Duration.ofMillis(properties.getOfferTimeoutMs());
@@ -154,6 +162,13 @@ public class DriverService {
             throw new ConflictException("Ride not offered to this driver");
         }
 
+        Ride preCheck = rideRepository.findById(rideId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ride not found: " + rideId));
+        if (isOfferExpired(preCheck)) {
+            offerBroadcast.removeDriver(rideId, driverId);
+            throw new ConflictException("Offer has expired");
+        }
+
         Ride ride = rideRepository.findByIdForUpdate(rideId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ride not found: " + rideId));
 
@@ -183,9 +198,11 @@ public class DriverService {
         Set<String> rideIds = offerBroadcast.getPendingRideIds(driverId);
         List<DriverDto.PendingOfferResponse> offers = new ArrayList<>();
 
+        Instant now = Instant.now();
         for (String rideId : rideIds) {
             rideRepository.findById(rideId)
                     .filter(ride -> ride.getStatus() == RideStatus.ASSIGNED)
+                    .filter(ride -> !isOfferExpired(ride, now))
                     .filter(ride -> offerBroadcast.isOffered(rideId, driverId))
                     .map(this::toPendingOffer)
                     .ifPresent(offers::add);
@@ -209,6 +226,14 @@ public class DriverService {
                         Map.of("rideId", rideId, "reason", "accepted_by_another_driver"));
             }
         }
+    }
+
+    private boolean isOfferExpired(Ride ride) {
+        return isOfferExpired(ride, Instant.now());
+    }
+
+    private boolean isOfferExpired(Ride ride, Instant now) {
+        return ride.getOfferExpiresAt() != null && !ride.getOfferExpiresAt().isAfter(now);
     }
 
     private DriverDto.PendingOfferResponse toPendingOffer(Ride ride) {

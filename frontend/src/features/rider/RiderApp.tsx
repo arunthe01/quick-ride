@@ -278,7 +278,11 @@ export default function RiderApp() {
               )}
 
               {ride.status === "CANCELLED" && (
-                <p className="qr-hint">Ride cancelled. You can book another ride when ready.</p>
+                <p className="qr-hint">
+                  {trip
+                    ? "Ride cancelled. You can book another ride when ready."
+                    : "No driver accepted in time. You can book another ride when ready."}
+                </p>
               )}
 
               {confirmedDriver && (

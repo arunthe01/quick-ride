@@ -264,6 +264,36 @@ public class RideService {
         }
     }
 
+    /**
+     * Clears expired broadcast offers and cancels the ride when nobody accepts in time.
+     */
+    @Transactional
+    public void handleExpiredOffer(String rideId) {
+        Ride ride = rideRepository.findByIdForUpdate(rideId).orElse(null);
+        if (ride == null || ride.getStatus() != RideStatus.ASSIGNED) {
+            return;
+        }
+        if (ride.getAssignedDriverId() != null) {
+            return;
+        }
+        if (ride.getOfferExpiresAt() == null || ride.getOfferExpiresAt().isAfter(Instant.now())) {
+            return;
+        }
+
+        Set<String> offeredDrivers = offerBroadcast.getOfferedDrivers(rideId);
+        offerBroadcast.clear(rideId);
+
+        for (String driverId : offeredDrivers) {
+            notificationService.publishDriverUpdate(driverId, "OFFER_EXPIRED",
+                    Map.of("rideId", rideId));
+        }
+
+        ride.setOfferExpiresAt(null);
+        ride.setStatus(RideStatus.CANCELLED);
+        saveAndNotify(ride, "OFFER_EXPIRED");
+        log.info("Ride {} offer expired — removed from drivers, ride cancelled", rideId);
+    }
+
     private RideDto.RideResponse saveAndNotify(Ride ride, String event) {
         ride = rideRepository.save(ride);
         RideDto.RideResponse response = rideMapper.toResponse(ride);

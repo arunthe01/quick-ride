@@ -2,6 +2,7 @@ package com.quickride.ride;
 
 import com.quickride.common.domain.RideStatus;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -22,8 +23,11 @@ public interface RideRepository extends JpaRepository<Ride, String> {
     @Query("SELECT r FROM Ride r WHERE r.status = :status AND r.scheduledAt IS NOT NULL AND r.scheduledAt <= :now")
     List<Ride> findScheduledRidesReady(@Param("status") RideStatus status, @Param("now") Instant now);
 
-    @Query("SELECT r FROM Ride r WHERE r.status = :status AND r.offerExpiresAt IS NOT NULL AND r.offerExpiresAt <= :now")
-    List<Ride> findExpiredAssignedRides(@Param("status") RideStatus status, @Param("now") Instant now);
+    @Query("SELECT r FROM Ride r WHERE r.status = :status AND r.offerExpiresAt IS NOT NULL AND r.offerExpiresAt <= :now ORDER BY r.offerExpiresAt ASC")
+    List<Ride> findExpiredAssignedRides(
+            @Param("status") RideStatus status,
+            @Param("now") Instant now,
+            Pageable pageable);
 
     List<Ride> findByAssignedDriverIdAndStatusOrderByCreatedAtAsc(
             String assignedDriverId, RideStatus status);

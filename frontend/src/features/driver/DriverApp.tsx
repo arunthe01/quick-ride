@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import * as api from "@/shared/api/client";
 import { useAuth } from "@/shared/auth/AuthContext";
@@ -12,10 +12,25 @@ import { formatRoute } from "@/shared/utils/route";
 
 const POLL_MS = 2000;
 
-function OfferCountdown({ expiresAt, fallbackSec }: { expiresAt?: string; fallbackSec: number }) {
+function isOfferActive(offer: RideOffer): boolean {
+  if (!offer.expiresAt) return true;
+  return new Date(offer.expiresAt).getTime() > Date.now();
+}
+
+function OfferCountdown({
+  expiresAt,
+  fallbackSec,
+  onExpired,
+}: {
+  expiresAt?: string;
+  fallbackSec: number;
+  onExpired?: () => void;
+}) {
   const [secsLeft, setSecsLeft] = useState(fallbackSec);
+  const expiredRef = useRef(false);
 
   useEffect(() => {
+    expiredRef.current = false;
     if (!expiresAt) {
       setSecsLeft(fallbackSec);
       return;
@@ -23,11 +38,19 @@ function OfferCountdown({ expiresAt, fallbackSec }: { expiresAt?: string; fallba
     const tick = () => {
       const left = Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000));
       setSecsLeft(left);
+      if (left === 0 && !expiredRef.current) {
+        expiredRef.current = true;
+        onExpired?.();
+      }
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [expiresAt, fallbackSec]);
+  }, [expiresAt, fallbackSec, onExpired]);
+
+  if (secsLeft === 0) {
+    return <>Offer expired</>;
+  }
 
   return <>{secsLeft}s to respond</>;
 }
@@ -85,7 +108,7 @@ export default function DriverApp() {
         api.getActiveTrip(driverId),
       ]);
       setDriver(d);
-      setOffers(pending);
+      setOffers(pending.filter(isOfferActive));
       if (trip) {
         setActiveTrip(trip);
       } else {
@@ -110,6 +133,10 @@ export default function DriverApp() {
     }, 3000);
     return () => clearInterval(interval);
   }, [simulating, driverId]);
+
+  function dismissOffer(rideId: string) {
+    setOffers((prev) => prev.filter((o) => o.rideId !== rideId));
+  }
 
   async function goOnline() {
     setLoadingRideId("__online__");
@@ -322,6 +349,7 @@ export default function DriverApp() {
                         <OfferCountdown
                           expiresAt={offer.expiresAt}
                           fallbackSec={offer.offerTimeoutMs / 1000}
+                          onExpired={() => dismissOffer(offer.rideId)}
                         />
                       </p>
                       <div className="qr-actions row">
