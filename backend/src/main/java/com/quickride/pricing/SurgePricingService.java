@@ -24,27 +24,21 @@ public class SurgePricingService {
     private final QuickRideProperties properties;
 
     public double calculateSurgeMultiplier(String region, double lat, double lng) {
-        String cellKey = SURGE_KEY_PREFIX + region + ":" + gridCell(lat, lng);
-
-        String cached = redis.opsForValue().get(cellKey);
-        if (cached != null) {
-            return Double.parseDouble(cached);
-        }
-
-        String demandKey = cellKey + ":demand";
+        String demandKey = SURGE_KEY_PREFIX + region + ":" + gridCell(lat, lng) + ":demand";
         Long demand = redis.opsForValue().increment(demandKey);
         redis.expire(demandKey, SURGE_TTL);
+        return multiplierFromDemand(demand);
+    }
 
-        double multiplier = 1.0;
-        if (demand != null) {
-            if (demand > 50) multiplier = 2.5;
-            else if (demand > 30) multiplier = 2.0;
-            else if (demand > 15) multiplier = 1.5;
-            else if (demand > 5) multiplier = 1.25;
+    private double multiplierFromDemand(Long demand) {
+        if (demand == null) {
+            return 1.0;
         }
-
-        redis.opsForValue().set(cellKey, String.valueOf(multiplier), SURGE_TTL);
-        return multiplier;
+        if (demand > 50) return 2.5;
+        if (demand > 30) return 2.0;
+        if (demand > 15) return 1.5;
+        if (demand > 5) return 1.25;
+        return 1.0;
     }
 
     public BigDecimal calculateFare(double distanceKm, double durationMin, double surgeMultiplier) {
